@@ -76,17 +76,12 @@ class TestCLI(unittest.TestCase):
         try:
             # Mock the processor
             mock_processor = Mock()
-            mock_df = pd.DataFrame({
-                'id': [1, 2],
-                'description': ['Python developer needed', 'ML engineer required']
-            })
-            mock_processor.load_job_data.return_value = mock_df
             mock_processor.clean_job_description.side_effect = lambda x: x.lower()
             mock_processor_class.return_value = mock_processor
             
             # Mock the generator
             mock_generator = Mock()
-            mock_generator.generate_queries_batch.return_value = ['python job', 'ml job']
+            mock_generator.generate_query.side_effect = ['python job', 'ml job']
             mock_generator_class.return_value = mock_generator
             
             # Run the command
@@ -98,12 +93,20 @@ class TestCLI(unittest.TestCase):
                 '--max-rows', '2'
             ])
             
+            # Print result output for debugging if test fails
+            if result.exit_code != 0:
+                print(f"Command output: {result.output}")
+                print(f"Exception: {result.exception}")
+            
             # Check that the command succeeded
             self.assertEqual(result.exit_code, 0)
             
-            # Verify mocks were called
-            mock_processor.load_job_data.assert_called_once_with(input_file)
-            mock_generator.generate_queries_batch.assert_called_once()
+            # Verify mocks were called correctly
+            mock_processor_class.assert_called_once()
+            mock_generator_class.assert_called_once_with(api_key='test_key', model='gpt-4o-mini')
+            
+            # Verify generate_query was called for each description
+            self.assertEqual(mock_generator.generate_query.call_count, 2)
             
         finally:
             # Clean up temporary files
@@ -197,7 +200,7 @@ class TestCLI(unittest.TestCase):
             test_file = f.name
         
         try:
-            # Mock the evaluator instance
+            # Mock the evaluator instance and its methods
             mock_evaluator = Mock()
             mock_metrics = {'precision@5': 0.8, 'recall@5': 0.8, 'accuracy@5': 0.8}
             mock_evaluator.evaluate_retrieval.return_value = mock_metrics
@@ -218,6 +221,9 @@ class TestCLI(unittest.TestCase):
                 if result.exit_code != 0:
                     print(f"Command output: {result.output}")
                     print(f"Exception: {result.exception}")
+                    if result.exception:
+                        import traceback
+                        traceback.print_exception(type(result.exception), result.exception, result.exception.__traceback__)
                 
                 # Check that the command succeeded
                 self.assertEqual(result.exit_code, 0)

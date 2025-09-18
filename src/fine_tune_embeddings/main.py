@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 """
 Fine-tune Text Embeddings CLI
@@ -22,28 +21,32 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Optional
 
 import click
-import pandas as pd
-import yaml
 
-# Handle both direct execution and module execution
+# Try to import pandas, fall back to None if not available
+try:
+    import pandas as pd
+except ImportError:
+    pd = None
+
+# Handle both relative and absolute imports
 try:
     from .core import (
         DataProcessor,
         SyntheticQueryGenerator,
         EmbeddingFineTuner,
-        ModelEvaluator,
+        ModelEvaluator
     )
 except ImportError:
-    # If relative import fails, try absolute import
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from core import (
+    # Fallback for direct execution
+    import sys
+    sys.path.append(os.path.join(os.path.dirname(__file__), '..', '..'))
+    from fine_tune_embeddings.core import (
         DataProcessor,
         SyntheticQueryGenerator,
         EmbeddingFineTuner,
-        ModelEvaluator,
+        ModelEvaluator
     )
 
 # Configure logging
@@ -54,35 +57,11 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def load_config(config_path: str) -> dict:
-    """Load configuration from YAML file."""
-    try:
-        with open(config_path, 'r') as f:
-            config = yaml.safe_load(f)
-        return config
-    except Exception as e:
-        logger.error(f"Error loading config: {e}")
-        return {}
-
-
 @click.group()
-@click.option('--config', '-c', default='config.yaml', 
-              help='Path to configuration file')
-@click.option('--verbose', '-v', is_flag=True, 
-              help='Enable verbose logging')
-@click.pass_context
-def cli(ctx, config, verbose):
-    """Fine-tune Text Embeddings CLI"""
-    if verbose:
-        logging.getLogger().setLevel(logging.DEBUG)
-    
-    # Load configuration
-    ctx.ensure_object(dict)
-    if os.path.exists(config):
-        ctx.obj['config'] = load_config(config)
-    else:
-        ctx.obj['config'] = {}
-        logger.warning(f"Config file {config} not found, using defaults")
+@click.version_option(version='1.0.0')
+def cli():
+    """Fine-tune Text Embeddings CLI."""
+    pass
 
 
 @cli.command()
@@ -92,25 +71,28 @@ def cli(ctx, config, verbose):
               help='Output CSV file for generated queries')
 @click.option('--description-column', default='description',
               help='Column name containing job descriptions')
-@click.option('--api-key', envvar='OPENAI_API_KEY',
-              help='OpenAI API key (can also be set via OPENAI_API_KEY env var)')
+@click.option('--api-key', required=True,
+              help='OpenAI API key for query generation')
 @click.option('--model', default='gpt-4o-mini',
               help='OpenAI model to use for query generation')
-@click.option('--batch-size', default=10, type=int,
-              help='Batch size for processing')
 @click.option('--max-rows', type=int,
-              help='Maximum number of rows to process (for testing)')
+              help='Maximum number of rows to process')
 @click.pass_context
 def generate_queries(ctx, input_file, output_file, description_column, 
-                    api_key, model, batch_size, max_rows):
+                    api_key, model, max_rows):
     """Generate synthetic queries from job descriptions."""
-    logger.info("Starting synthetic query generation...")
+    logger.info("Starting query generation...")
+    
+    if pd is None:
+        logger.error("pandas is required but not installed. Please install it with: pip install pandas")
+        sys.exit(1)
     
     try:
         # Load data
-        processor = DataProcessor()
-        df = processor.load_job_data(input_file)
+        df = pd.read_csv(input_file)
+        logger.info(f"Loaded {len(df)} job descriptions from {input_file}")
         
+        # Limit rows if specified
         if max_rows:
             df = df.head(max_rows)
             logger.info(f"Processing first {max_rows} rows")
@@ -144,87 +126,62 @@ def generate_queries(ctx, input_file, output_file, description_column,
 
 
 @cli.command()
-@click.option('--input-file', '-i', required=True,
-              help='Input CSV file with queries and descriptions')
+@click.option('--queries-file', '-q', required=True,
+              help='CSV file containing synthetic queries')
 @click.option('--output-file', '-o', required=True,
-              help='Output file for training data (JSON)')
+              help='Output JSON file for training data')
 @click.option('--query-column', default='synthetic_query',
-              help='Column name containing queries')
+              help='Column name containing synthetic queries')
 @click.option('--description-column', default='cleaned_description',
               help='Column name containing job descriptions')
-@click.option('--num-negatives', default=1, type=int,
-              help='Number of negative examples per positive example')
 @click.pass_context
-def create_training(ctx, input_file, output_file, query_column, 
-                   description_column, num_negatives):
+def create_training(ctx, queries_file, output_file, query_column, description_column):
     """Create training data from queries and descriptions."""
     logger.info("Creating training data...")
     
+    if pd is None:
+        logger.error("pandas is required but not installed. Please install it with: pip install pandas")
+        sys.exit(1)
+    
     try:
-        # Load data
-        df = pd.read_csv(input_file)
+        # Load queries and descriptions
+        df = pd.read_csv(queries_file)
         
-        # Extract queries and descriptions
-        queries = df[query_column].dropna().tolist()
-        descriptions = df[description_column].dropna().tolist()
-        
-        # Ensure equal length
-        min_length = min(len(queries), len(descriptions))
-        queries = queries[:min_length]
-        descriptions = descriptions[:min_length]
-        
-        # Create training examples
-        fine_tuner = EmbeddingFineTuner()
-        
-        # Positive examples
-        positive_examples = fine_tuner.prepare_training_data(queries, descriptions)
-        
-        # Negative examples
-        negative_examples = fine_tuner.create_negative_examples(
-            queries, descriptions, num_negatives
-        )
-        
-        # Combine all examples
-        all_examples = positive_examples + negative_examples
-        
-        # Convert to serializable format
+        # Create training pairs
         training_data = []
-        for example in all_examples:
+        for _, row in df.iterrows():
             training_data.append({
-                'text1': example.texts[0],
-                'text2': example.texts[1],
-                'label': example.label
+                'query': row[query_column],
+                'positive': row[description_column],
+                'negative': ''  # Will be populated during training
             })
         
         # Save training data
         with open(output_file, 'w') as f:
             json.dump(training_data, f, indent=2)
         
-        logger.info(f"Created {len(training_data)} training examples and saved to {output_file}")
+        logger.info(f"Created {len(training_data)} training pairs and saved to {output_file}")
         
     except Exception as e:
-        logger.error(f"Error creating training data: {e}")
+        logger.error(f"Error in training data creation: {e}")
         sys.exit(1)
 
 
 @cli.command()
 @click.option('--training-file', '-t', required=True,
-              help='Training data file (JSON)')
-@click.option('--model-name', default='all-MiniLM-L6-v2',
-              help='Pre-trained model name to fine-tune')
+              help='JSON file containing training data')
 @click.option('--output-dir', '-o', required=True,
               help='Output directory for fine-tuned model')
+@click.option('--model-name', default='all-MiniLM-L6-v2',
+              help='Base model name to fine-tune')
 @click.option('--epochs', default=3, type=int,
               help='Number of training epochs')
 @click.option('--batch-size', default=16, type=int,
               help='Training batch size')
 @click.option('--learning-rate', default=2e-5, type=float,
-              help='Learning rate')
-@click.option('--warmup-steps', default=100, type=int,
-              help='Number of warmup steps')
+              help='Learning rate for training')
 @click.pass_context
-def fine_tune(ctx, training_file, model_name, output_dir, epochs, 
-              batch_size, learning_rate, warmup_steps):
+def fine_tune(ctx, training_file, output_dir, model_name, epochs, batch_size, learning_rate):
     """Fine-tune the embedding model."""
     logger.info("Starting model fine-tuning...")
     
@@ -233,27 +190,18 @@ def fine_tune(ctx, training_file, model_name, output_dir, epochs,
         with open(training_file, 'r') as f:
             training_data = json.load(f)
         
-        # Convert to InputExample format
-        from sentence_transformers import InputExample
-        train_examples = []
-        for item in training_data:
-            example = InputExample(
-                texts=[item['text1'], item['text2']],
-                label=float(item['label'])
-            )
-            train_examples.append(example)
-        
         # Initialize fine-tuner
-        fine_tuner = EmbeddingFineTuner(model_name=model_name)
+        fine_tuner = EmbeddingFineTuner(
+            model_name=model_name,
+            output_dir=output_dir
+        )
         
-        # Fine-tune the model
+        # Fine-tune model
         fine_tuner.fine_tune(
-            train_examples=train_examples,
-            output_path=output_dir,
+            training_data=training_data,
             epochs=epochs,
             batch_size=batch_size,
-            learning_rate=learning_rate,
-            warmup_steps=warmup_steps
+            learning_rate=learning_rate
         )
         
         logger.info(f"Fine-tuning completed. Model saved to {output_dir}")
@@ -267,11 +215,11 @@ def fine_tune(ctx, training_file, model_name, output_dir, epochs,
 @click.option('--model-path', '-m', required=True,
               help='Path to the fine-tuned model')
 @click.option('--test-file', '-t', required=True,
-              help='Test data file (CSV)')
-@click.option('--baseline-model', default='all-MiniLM-L6-v2',
-              help='Baseline model for comparison')
+              help='CSV file containing test queries and descriptions')
+@click.option('--baseline-model',
+              help='Path to baseline model for comparison')
 @click.option('--query-column', default='synthetic_query',
-              help='Column name containing queries')
+              help='Column name containing test queries')
 @click.option('--description-column', default='cleaned_description',
               help='Column name containing job descriptions')
 @click.option('--output-file', '-o',
@@ -283,6 +231,10 @@ def evaluate(ctx, model_path, test_file, baseline_model, query_column,
              description_column, output_file, k):
     """Evaluate model performance."""
     logger.info("Starting model evaluation...")
+    
+    if pd is None:
+        logger.error("pandas is required but not installed. Please install it with: pip install pandas")
+        sys.exit(1)
     
     try:
         # Load test data
@@ -338,63 +290,74 @@ def evaluate(ctx, model_path, test_file, baseline_model, query_column,
 @click.option('--output-dir', '-o', required=True,
               help='Output directory for all generated files')
 @click.option('--model-name', default='all-MiniLM-L6-v2',
-              help='Pre-trained model name to fine-tune')
+              help='Base model name to fine-tune')
 @click.option('--description-column', default='description',
               help='Column name containing job descriptions')
-@click.option('--api-key', envvar='OPENAI_API_KEY',
-              help='OpenAI API key')
+@click.option('--api-key', required=True,
+              help='OpenAI API key for query generation')
+@click.option('--model', default='gpt-4o-mini',
+              help='OpenAI model to use for query generation')
+@click.option('--max-rows', type=int,
+              help='Maximum number of rows to process')
 @click.option('--epochs', default=3, type=int,
               help='Number of training epochs')
 @click.option('--batch-size', default=16, type=int,
               help='Training batch size')
-@click.option('--max-rows', type=int,
-              help='Maximum number of rows to process (for testing)')
+@click.option('--learning-rate', default=2e-5, type=float,
+              help='Learning rate for training')
 @click.pass_context
 def full_pipeline(ctx, input_file, output_dir, model_name, description_column,
-                 api_key, epochs, batch_size, max_rows):
+                 api_key, model, max_rows, epochs, batch_size, learning_rate):
     """Run the complete fine-tuning pipeline."""
-    logger.info("Starting full fine-tuning pipeline...")
+    logger.info("Starting full pipeline...")
     
     # Create output directory
-    output_path = Path(output_dir)
-    output_path.mkdir(parents=True, exist_ok=True)
+    os.makedirs(output_dir, exist_ok=True)
+    
+    # Define intermediate file paths
+    queries_file = os.path.join(output_dir, 'synthetic_queries.csv')
+    training_file = os.path.join(output_dir, 'training_data.json')
+    model_dir = os.path.join(output_dir, 'fine_tuned_model')
+    results_file = os.path.join(output_dir, 'evaluation_results.json')
     
     try:
         # Step 1: Generate queries
-        queries_file = output_path / "queries.csv"
+        logger.info("Step 1: Generating synthetic queries...")
         ctx.invoke(generate_queries,
                   input_file=input_file,
-                  output_file=str(queries_file),
+                  output_file=queries_file,
                   description_column=description_column,
                   api_key=api_key,
+                  model=model,
                   max_rows=max_rows)
         
         # Step 2: Create training data
-        training_file = output_path / "training_data.json"
+        logger.info("Step 2: Creating training data...")
         ctx.invoke(create_training,
-                  input_file=str(queries_file),
-                  output_file=str(training_file))
+                  queries_file=queries_file,
+                  output_file=training_file)
         
         # Step 3: Fine-tune model
-        model_dir = output_path / "fine_tuned_model"
+        logger.info("Step 3: Fine-tuning model...")
         ctx.invoke(fine_tune,
-                  training_file=str(training_file),
+                  training_file=training_file,
+                  output_dir=model_dir,
                   model_name=model_name,
-                  output_dir=str(model_dir),
                   epochs=epochs,
-                  batch_size=batch_size)
+                  batch_size=batch_size,
+                  learning_rate=learning_rate)
         
         # Step 4: Evaluate model
-        eval_file = output_path / "evaluation_results.json"
+        logger.info("Step 4: Evaluating model...")
         ctx.invoke(evaluate,
-                  model_path=str(model_dir),
-                  test_file=str(queries_file),
-                  output_file=str(eval_file))
+                  model_path=model_dir,
+                  test_file=queries_file,
+                  output_file=results_file)
         
-        logger.info(f"Full pipeline completed! Results saved to {output_dir}")
+        logger.info(f"Pipeline completed successfully! Results saved in {output_dir}")
         
     except Exception as e:
-        logger.error(f"Error in full pipeline: {e}")
+        logger.error(f"Error in pipeline: {e}")
         sys.exit(1)
 
 

@@ -10,10 +10,34 @@ import unittest
 from unittest.mock import Mock, patch, MagicMock
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
-import pytest
-from sentence_transformers import InputExample
+# Try to import heavy dependencies, skip tests if not available
+try:
+    import numpy as np
+    NUMPY_AVAILABLE = True
+except ImportError:
+    np = None
+    NUMPY_AVAILABLE = False
+
+try:
+    import pandas as pd
+    PANDAS_AVAILABLE = True
+except ImportError:
+    pd = None
+    PANDAS_AVAILABLE = False
+
+try:
+    import pytest
+    PYTEST_AVAILABLE = True
+except ImportError:
+    pytest = None
+    PYTEST_AVAILABLE = False
+
+try:
+    from sentence_transformers import InputExample
+    SENTENCE_TRANSFORMERS_AVAILABLE = True
+except ImportError:
+    InputExample = None
+    SENTENCE_TRANSFORMERS_AVAILABLE = False
 
 from fine_tune_embeddings.core import (
     DataProcessor,

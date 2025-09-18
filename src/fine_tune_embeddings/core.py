@@ -14,17 +14,61 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Union
 
-import numpy as np
-import pandas as pd
-import torch
-from datasets import Dataset
-from openai import OpenAI
-from sentence_transformers import SentenceTransformer, InputExample, losses
-from sentence_transformers.evaluation import EmbeddingSimilarityEvaluator
-from sklearn.metrics.pairwise import cosine_similarity
-from torch.utils.data import DataLoader
-from tqdm import tqdm
-from transformers import AutoTokenizer, AutoModel
+# Try to import heavy dependencies, fall back to None if not available
+try:
+    import numpy as np
+except ImportError:
+    np = None
+
+try:
+    import pandas as pd
+except ImportError:
+    pd = None
+
+try:
+    import torch
+except ImportError:
+    torch = None
+
+try:
+    from datasets import Dataset
+except ImportError:
+    Dataset = None
+
+try:
+    from openai import OpenAI
+except ImportError:
+    OpenAI = None
+
+try:
+    from sentence_transformers import SentenceTransformer, InputExample, losses
+    from sentence_transformers.evaluation import EmbeddingSimilarityEvaluator
+except ImportError:
+    SentenceTransformer = None
+    InputExample = None
+    losses = None
+    EmbeddingSimilarityEvaluator = None
+
+try:
+    from sklearn.metrics.pairwise import cosine_similarity
+except ImportError:
+    cosine_similarity = None
+
+try:
+    from torch.utils.data import DataLoader
+except ImportError:
+    DataLoader = None
+
+try:
+    from tqdm import tqdm
+except ImportError:
+    tqdm = None
+
+try:
+    from transformers import AutoTokenizer, AutoModel
+except ImportError:
+    AutoTokenizer = None
+    AutoModel = None
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
