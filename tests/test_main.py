@@ -197,7 +197,7 @@ class TestCLI(unittest.TestCase):
             test_file = f.name
         
         try:
-            # Mock the evaluator
+            # Mock the evaluator instance
             mock_evaluator = Mock()
             mock_metrics = {'precision@5': 0.8, 'recall@5': 0.8, 'accuracy@5': 0.8}
             mock_evaluator.evaluate_retrieval.return_value = mock_metrics
@@ -214,14 +214,23 @@ class TestCLI(unittest.TestCase):
                     '--k', '5'
                 ])
                 
+                # Print result output for debugging if test fails
+                if result.exit_code != 0:
+                    print(f"Command output: {result.output}")
+                    print(f"Exception: {result.exception}")
+                
                 # Check that the command succeeded
                 self.assertEqual(result.exit_code, 0)
                 
-                # Verify evaluator was called
+                # Verify evaluator was called correctly
+                mock_evaluator_class.assert_called_once_with('test_model')
                 mock_evaluator.evaluate_retrieval.assert_called_once()
                 
-                # Verify output file was created
+                # Verify output file was created and contains expected data
                 self.assertTrue(os.path.exists(output_file))
+                with open(output_file, 'r') as f:
+                    results = json.load(f)
+                    self.assertEqual(results, mock_metrics)
                 
         finally:
             # Clean up temporary files

@@ -28,12 +28,23 @@ import click
 import pandas as pd
 import yaml
 
-from .core import (
-    DataProcessor,
-    SyntheticQueryGenerator,
-    EmbeddingFineTuner,
-    ModelEvaluator,
-)
+# Handle both direct execution and module execution
+try:
+    from .core import (
+        DataProcessor,
+        SyntheticQueryGenerator,
+        EmbeddingFineTuner,
+        ModelEvaluator,
+    )
+except ImportError:
+    # If relative import fails, try absolute import
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from core import (
+        DataProcessor,
+        SyntheticQueryGenerator,
+        EmbeddingFineTuner,
+        ModelEvaluator,
+    )
 
 # Configure logging
 logging.basicConfig(
@@ -105,21 +116,25 @@ def generate_queries(ctx, input_file, output_file, description_column,
             logger.info(f"Processing first {max_rows} rows")
         
         # Clean job descriptions
-        logger.info("Cleaning job descriptions...")
-        df['cleaned_description'] = df[description_column].apply(
+        processor = DataProcessor()
+        df_copy = df.copy()  # Create a copy to avoid SettingWithCopyWarning
+        df_copy.loc[:, 'cleaned_description'] = df_copy[description_column].apply(
             processor.clean_job_description
         )
         
-        # Generate queries
+        # Generate synthetic queries
         generator = SyntheticQueryGenerator(api_key=api_key, model=model)
-        queries = generator.generate_queries_batch(
-            df['cleaned_description'].tolist(),
-            batch_size=batch_size
-        )
+        
+        logger.info(f"Generating synthetic queries for {len(df_copy)} job descriptions...")
+        queries = []
+        for desc in df_copy['cleaned_description']:
+            query = generator.generate_query(desc)
+            queries.append(query)
+        
+        df_copy.loc[:, 'synthetic_query'] = queries
         
         # Save results
-        df['synthetic_query'] = queries
-        df.to_csv(output_file, index=False)
+        df_copy.to_csv(output_file, index=False)
         
         logger.info(f"Generated {len(queries)} queries and saved to {output_file}")
         
