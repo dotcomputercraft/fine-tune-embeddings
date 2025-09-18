@@ -192,13 +192,18 @@ def fine_tune(ctx, training_file, output_dir, model_name, epochs, batch_size, le
         
         # Initialize fine-tuner
         fine_tuner = EmbeddingFineTuner(
-            model_name=model_name,
-            output_dir=output_dir
+            model_name=model_name
         )
+        
+        # Prepare training examples from the training data
+        queries = [item['query'] for item in training_data]
+        descriptions = [item['positive'] for item in training_data]
+        train_examples = fine_tuner.prepare_training_data(queries, descriptions)
         
         # Fine-tune model
         fine_tuner.fine_tune(
-            training_data=training_data,
+            train_examples=train_examples,
+            output_path=output_dir,
             epochs=epochs,
             batch_size=batch_size,
             learning_rate=learning_rate
