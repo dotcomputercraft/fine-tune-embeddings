@@ -1,0 +1,32 @@
+@startuml
+
+!theme vibrant
+
+package "Fine-tune Embeddings CLI" {
+  [main.py] as cli
+}
+
+package "Core Logic" {
+  [core.py] as core
+}
+
+package "Data" {
+  [Job Postings] as data
+  [Synthetic Queries] as queries
+  [Training Data] as training_data
+}
+
+package "Models" {
+  [Pre-trained Model] as base_model
+  [Fine-tuned Model] as fine_tuned_model
+}
+
+cli -> core : Executes fine-tuning process
+core -> data : Reads job postings
+core -> queries : Generates synthetic queries
+core -> training_data : Creates training data
+core -> base_model : Loads pre-trained model
+core -> fine_tuned_model : Saves fine-tuned model
+
+@enduml
+
